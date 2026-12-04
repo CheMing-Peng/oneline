@@ -1,0 +1,6 @@
+{
+  "name": "成符",
+  "description": "水墨戰術一筆畫。從圖騰起筆，連接隊友迎戰關卡首領。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
