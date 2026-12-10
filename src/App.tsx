@@ -198,7 +198,7 @@ export default function App() {
 
   const musicTrack = !sceneReady || story !== null || storyDeparture !== null || scene === 'prologue'
     ? null
-    : scene === 'map' || isTeamSelecting
+    : scene === 'title' || scene === 'map' || isTeamSelecting
       ? 'campaign'
       : scene === 'play' && gameState === 'PLAYING' ? 'boss' : null;
   const { unlock, playBell } = useCampaignMusic(musicTrack, soundEnabled ? volume / 100 : 0);
