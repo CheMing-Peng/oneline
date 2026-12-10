@@ -1,5 +1,6 @@
 import React from 'react';
 import type { BossArtId } from '../types';
+import { futureBossArt } from '../utils/bossArt';
 import sun from '../assets/art/totem/hero-sun.svg';
 import crest from '../assets/art/totem/hero-crest.svg';
 import wind from '../assets/art/totem/hero-wind.svg';
@@ -11,7 +12,7 @@ import gear from '../assets/art/totem/boss-gear.svg';
 import eclipse from '../assets/art/totem/boss-eclipse.svg';
 
 const heroMarks = [sun, crest, wind, horns, shield, echo];
-const bossMarks: Record<BossArtId, string> = { forest, gear, eclipse };
+const bossMarks: Partial<Record<BossArtId, string>> = { forest, gear, eclipse };
 
 export function TotemIcon({ id, className = '' }: { id: number; className?: string }) {
   const mark = heroMarks[id];
@@ -20,5 +21,5 @@ export function TotemIcon({ id, className = '' }: { id: number; className?: stri
 }
 
 export function BossTotem({ id, className = '' }: { id: BossArtId; className?: string }) {
-  return <img aria-hidden="true" alt="" draggable={false} className={'boss-totem ' + className} src={bossMarks[id]} />;
+  return <img aria-hidden="true" alt="" draggable={false} className={'boss-totem ' + className} src={futureBossArt(id)?.totem ?? bossMarks[id]} />;
 }

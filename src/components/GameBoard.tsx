@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BattleImpact, Direction, Position, GridCell, GamePuzzle, Hero, HeroHitFeedback, EnemyBoss } from '../types';
 import { getDirection, getPositionDelta, parsePlayerPathSegments, validateNextStep } from '../utils/generator';
 import { resolveHeroSkill } from '../utils/heroSkills';
+import { describeWeakEntry, hitsWeakEntry } from '../utils/bossMechanics';
 import { ArrowUp, ArrowDown, ArrowLeft, ArrowRight, AlertTriangle, Sparkles } from 'lucide-react';
 import { TotemIcon, BossTotem } from './TotemIcon';
 import { BossBarrageIcon, SkillIcon, skillIconLabels } from './SkillIcon';
@@ -17,6 +18,9 @@ import strokeTurn from '../assets/art/battle/stroke-join-turn.png';
 import strokeStart from '../assets/art/battle/stroke-start.png';
 import strokeNib from '../assets/art/battle/stroke-nib.png';
 import terminalGlow from '../assets/art/battle/terminal-glow.png';
+import sealedCell from '../assets/art/boss/future/mechanics/sealed-cell.webp';
+import lockedHero from '../assets/art/boss/future/mechanics/locked-hero.webp';
+import weakEntry from '../assets/art/boss/future/mechanics/weak-entry-right.webp';
 
 interface GameBoardProps {
   puzzle: GamePuzzle;
@@ -34,7 +38,37 @@ interface GameBoardProps {
   heroHitFeedback: Record<number, HeroHitFeedback>;
   highlightedCell: Position | null;
   onDrawingEnd: (path: Position[]) => void;
-  onInspect: (id: number | 'boss') => void;
+  onInspect?: (id: number | 'boss') => void;
+  inputDisabled?: boolean;
+  tutorialDiagram?: 'counter-intro' | 'chain-intro';
+  practice?: { limit: number; activate: (position: Position) => void; strokeEnd: (path: Position[]) => void };
+}
+
+function TutorialIconCurtain({ step }: { step: string }) {
+  const curtain = useRef<HTMLDivElement>(null);
+  const [mask, setMask] = useState('');
+  useLayoutEffect(() => {
+    const board = curtain.current?.parentElement;
+    if (!board) return;
+    const icons = Array.from<HTMLElement>(board.querySelectorAll('[data-tutorial-icon]'));
+    const position = () => {
+      const bounds = board.getBoundingClientRect();
+      setMask(icons.map(icon => {
+        const rect = icon.getBoundingClientRect();
+        const x = rect.left - bounds.left + rect.width / 2;
+        const y = rect.top - bounds.top + rect.height / 2;
+        const radius = Math.max(rect.width, rect.height) / 2 + 7;
+        return `radial-gradient(circle ${radius}px at ${x}px ${y}px, transparent 92%, #000)`;
+      }).join(', '));
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(board);
+    icons.forEach(icon => observer.observe(icon));
+    return () => observer.disconnect();
+  }, [step]);
+  return <div ref={curtain} className="tutorial-icon-curtain" aria-hidden="true"
+    style={{ maskImage: mask || 'none', visibility: mask ? 'visible' : 'hidden' }} />;
 }
 
 export default function GameBoard({
@@ -53,12 +87,15 @@ export default function GameBoard({
   heroHitFeedback,
   highlightedCell,
   onDrawingEnd,
-  onInspect
+  onInspect,
+  inputDisabled,
+  tutorialDiagram,
+  practice
 }: GameBoardProps) {
   const gesture = useRef<{ id: number; origin: Position; x: number; y: number; path: Position[]; dragging: boolean } | null>(null);
   const [drawing, setDrawing] = useState(false);
   useEffect(preloadSkillImpacts, []);
-  const inputLocked = isResolvingBattle || isAutoDrawing || roundShiftFrom !== null;
+  const inputLocked = inputDisabled || isResolvingBattle || isAutoDrawing || roundShiftFrom !== null;
   const sameCell = (a: Position | undefined, b: Position | undefined) => Boolean(a && b && a.r === b.r && a.c === b.c);
 
   const cellAt = (x: number, y: number, board: HTMLElement) => {
@@ -68,8 +105,9 @@ export default function GameBoard({
 
   const inspect = (pos: Position) => {
     const cell = puzzle.grid[pos.r][pos.c];
-    if (cell.isEnd) onInspect('boss');
-    else if (heroes.some(hero => hero.id === cell.heroId && hero.currentHp > 0)) onInspect(cell.heroId!);
+    if (practice && !cell.isObstacle) practice.activate(pos);
+    else if (cell.isEnd) onInspect?.('boss');
+    else if (heroes.some(hero => hero.id === cell.heroId && hero.currentHp > 0)) onInspect?.(cell.heroId!);
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -92,7 +130,7 @@ export default function GameBoard({
       active.dragging = true;
       const start = puzzle.grid[active.origin.r][active.origin.c];
       if (!sameCell(active.path.at(-1), active.origin)) {
-        if (!heroes.some(hero => hero.id === start.heroId && hero.currentHp > 0)) {
+        if (start.frozen || !heroes.some(hero => hero.id === start.heroId && hero.currentHp > 0)) {
           gesture.current = null;
           return;
         }
@@ -106,7 +144,9 @@ export default function GameBoard({
     if (!tip || sameCell(tip, pos)) return;
     if (sameCell(active.path.at(-2), pos)) {
       active.path = active.path.slice(0, -1);
-    } else if (!puzzle.grid[tip.r][tip.c].isEnd && validateNextStep(tip, pos, active.path, puzzle).valid) {
+    } else if (!puzzle.grid[tip.r][tip.c].isEnd &&
+      (!practice || (active.path.length < practice.limit && sameCell(puzzle.solution[active.path.length], pos))) &&
+      validateNextStep(tip, pos, active.path, puzzle).valid) {
       active.path = [...active.path, pos];
     } else {
       return;
@@ -122,6 +162,7 @@ export default function GameBoard({
     if (cancelled || inputLocked) return;
     if (active.dragging) {
       if (sameCell(active.path.at(-1), puzzle.endPoint)) onDrawingEnd(active.path);
+      else practice?.strokeEnd(active.path);
       return;
     }
     const end = cellAt(event.clientX, event.clientY, event.currentTarget);
@@ -223,8 +264,11 @@ export default function GameBoard({
     );
   };
 
+  const forecastPath = tutorialDiagram ? puzzle.solution : playerPath;
+  const segments = parsePlayerPathSegments(forecastPath, puzzle.grid, forecastHeroes);
   const plannedSkills = new Map<number, ReturnType<typeof resolveHeroSkill>>();
-  for (const segment of parsePlayerPathSegments(playerPath, puzzle.grid, forecastHeroes)) {
+  const weakHit = hitsWeakEntry(puzzle, playerPath);
+  for (const segment of segments) {
     const hero = forecastHeroes.find(candidate => candidate.id === segment.heroId);
     if (hero) plannedSkills.set(segment.endStep - 1, resolveHeroSkill(hero, segment.cellCount));
   }
@@ -234,6 +278,7 @@ export default function GameBoard({
       {/* Dynamic Header Display */}
       <div className={drawing ? "battle-grid is-drawing" : "battle-grid"}>
             {renderPathOverlay()}
+            {tutorialDiagram && <TutorialIconCurtain step={tutorialDiagram} />}
 
             {/* 4x4 Grid Board */}
             <div
@@ -248,10 +293,12 @@ export default function GameBoard({
             rowCells.map((cell, c) => {
               const pathIndex = playerPath.findIndex(position => position.r === r && position.c === c);
               const isOnPath = pathIndex !== -1;
-              const plannedSkill = plannedSkills.get(pathIndex);
+              const forecastIndex = tutorialDiagram ? forecastPath.findIndex(position => position.r === r && position.c === c) : pathIndex;
+              const segmentIndex = tutorialDiagram !== 'chain-intro' || forecastIndex < 0 ? -1 : segments.findIndex(segment => segment.endStep > forecastIndex);
+              const plannedSkill = plannedSkills.get(forecastIndex);
               // Combat keeps later timeline steps on the terminal after the path runs out.
-              const plannedBossMoves = isOnPath ? currentBoss.currentRoundMoves.filter(move =>
-                cell.isEnd ? move.resolveStep >= pathIndex + 1 : move.resolveStep === pathIndex + 1,
+              const plannedBossMoves = forecastIndex >= 0 ? currentBoss.currentRoundMoves.filter(move =>
+                cell.isEnd ? move.resolveStep >= forecastIndex + 1 : move.resolveStep === forecastIndex + 1,
               ) : [];
               const firstBossMove = plannedBossMoves[0];
               const isTip = playerPath.length > 0 && playerPath[playerPath.length - 1].r === r && playerPath[playerPath.length - 1].c === c;
@@ -265,20 +312,29 @@ export default function GameBoard({
               const heroHit = lastHit && impactStep - lastHit.step < 2 ? lastHit : undefined;
               const cellStyle = [
                 cell.isObstacle && 'battle-tile-obstacle',
+                cell.frozen && hasLiveHero && 'battle-tile-frozen',
                 cell.isEnd && !roundShiftFrom && 'battle-tile-boss',
                 isTip && !isResolvingBattle && 'battle-tile-tip',
                 inputLocked ? 'pointer-events-none' : cell.isObstacle ? '' : 'cursor-pointer',
               ].filter(Boolean).join(' ');
 
+              const guideIndex = practice ? puzzle.solution.findIndex(position => position.r === r && position.c === c) : -1;
+              const practiceCell = practice !== undefined && guideIndex >= 0 && guideIndex < practice.limit;
+              const canActivate = cell.isEnd || hasLiveHero || practiceCell;
               return (
                 <div
                   key={`${r}-${c}`}
                   data-cell-row={r}
                   data-cell-col={c}
                   data-hero-hit={heroHit?.pulse}
-                  aria-label={cell.isEnd ? currentBoss.name : currentHeroDetails?.name}
-                  role={cell.isEnd || hasLiveHero ? 'button' : undefined}
-                  tabIndex={!inputLocked && (cell.isEnd || hasLiveHero) ? 0 : undefined}
+                  data-practice-guide={practiceCell || undefined}
+                  data-tutorial-owner={tutorialDiagram === 'chain-intro' && segmentIndex >= 0 ? segmentIndex : undefined}
+                  data-tutorial-counter={tutorialDiagram === 'counter-intro' && firstBossMove ? true : undefined}
+                  aria-pressed={practiceCell ? isOnPath : undefined}
+                  aria-label={cell.isEnd ? currentBoss.name + (puzzle.weakEntry ? `，${describeWeakEntry(puzzle.weakEntry)}` : '') :
+                    cell.sealed ? '本回合封格' : (currentHeroDetails ? currentHeroDetails.name + (cell.frozen ? '，本回合鎮封' : '') : practiceCell ? `第 ${r + 1} 列第 ${c + 1} 格` : undefined)}
+                  role={canActivate ? 'button' : undefined}
+                  tabIndex={!inputLocked && canActivate ? 0 : undefined}
                   onKeyDown={event => {
                     if (!inputLocked && (event.key === 'Enter' || event.key === ' ')) {
                       event.preventDefault();
@@ -297,20 +353,27 @@ export default function GameBoard({
                     : isOnPath && !isResolvingBattle && <span className="tile-wash tile-path-wash" aria-hidden="true" />}
 
                   {/* Obstacle Icon */}
-                  {cell.isObstacle && (
+                  {cell.sealed && !roundShiftFrom && <img src={sealedCell} className="tile-seal-art" alt="" />}
+                  {cell.frozen && hasLiveHero && !roundShiftFrom && <img src={lockedHero} className="tile-lock-art" alt="" />}
+                  {cell.isEnd && puzzle.weakEntry && !roundShiftFrom && (
+                    <img src={weakEntry} className="tile-weak-entry" data-side={puzzle.weakEntry}
+                      data-hit={weakHit} alt="" title={describeWeakEntry(puzzle.weakEntry)} />
+                  )}
+                  {cell.isObstacle && !cell.sealed && (
                     <svg className="tile-ward" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M12 1 23 12 12 23 1 12Z" stroke="currentColor" />
                       <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" />
                     </svg>
                   )}
 
+                  {tutorialDiagram && forecastIndex >= 0 && <span className="tutorial-tile-step" aria-hidden="true">{forecastIndex + 1}</span>}
                   {plannedSkill && (
-                    <span className="tile-action-marker" title={`${plannedSkill.name} · ${skillIconLabels[plannedSkill.icon]}`}>
+                    <span className="tile-action-marker" data-tutorial-icon={tutorialDiagram === 'chain-intro' ? 'hero' : undefined} title={`${plannedSkill.name} · ${skillIconLabels[plannedSkill.icon]}`}>
                       <SkillIcon kind={plannedSkill.icon} scope={plannedSkill.scope} />
                     </span>
                   )}
                   {firstBossMove && (
-                    <span className="tile-action-marker tile-boss-action-marker"
+                    <span className="tile-action-marker tile-boss-action-marker" data-tutorial-icon={tutorialDiagram === 'counter-intro' ? 'boss' : undefined}
                       title={plannedBossMoves.map(move => `第 ${move.resolveStep} 步 · ${move.name} · ${skillIconLabels[move.kind]}`).join('\n')}>
                       {plannedBossMoves.length > 1
                         ? <BossBarrageIcon count={plannedBossMoves.length} />

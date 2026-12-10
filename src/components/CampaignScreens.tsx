@@ -28,7 +28,7 @@ import stageEyeOpen from '../assets/art/screens/map-layers/stage-ink-eye-open.pn
 import stageEyeClosed from '../assets/art/screens/map-layers/stage-ink-eye-closed.png';
 import summitSkyEye from '../assets/art/screens/map-layers/summit-sky-eye.webp';
 
-export const LAST_OPEN_STAGE = 3;
+export const LAST_OPEN_STAGE = 11;
 const storageKey = 'chengfu-campaign-v1';
 const defaultTeam = [0, 1, 2, 3];
 
@@ -60,39 +60,29 @@ const scrollNodes = [
   [585, 1270], [365, 995], [398, 720], [496, 445], [466, 112],
 ];
 const summitStage = scrollNodes.length;
-const mapRevealStages = [2, 3] as const;
 const stageBrushGlyphs = import.meta.glob<string>('../assets/art/screens/map-layers/stage-brush-*.png', {
   eager: true, import: 'default', query: '?url',
 });
-// Large fog banks follow the terrain. Depth determines what can occlude each bank.
-const mapFog = [
-  ['upper-far-left', 'far', mapMistLeft, 3, -22, 16, 83, -30, .60],
-  ['upper-far-right', 'far', mapMistRight, 3, 40, 24, 82, 31, .65],
-  ['lower-far-right', 'far', mapMistRight, 2, 40, 52, 78, 33, .72],
-  ['upper-path-left', 'path', mapMistLeft, 3, -14, 34, 91, -59, .88],
-  ['upper-path-right', 'path', mapMistRight, 3, 38, 42, 77, 57, .74],
-  ['lower-path-left', 'path', mapMistLeft, 2, -16, 55, 85, -62, .78],
-  ['lower-path-right', 'path', mapMistRight, 2, 30, 58, 88, 60, .95],
-  ['lower-near-left', 'near', titleNearMistLeft, 2, -2.2, 67.8, 74, -37, .85],
-] as const;
-// Scroll windows are measured from the bottom of the long scroll to its summit.
-const summitReveal = [.84, .985] as const;
-const upperFogBanks = [
-  ['terrace-left', 'path', terraceMistLeft, -26, 30, 91, -64, .88, .29, .54],
-  ['terrace-right', 'far', terraceMistRight, 31, 21, 94, 57, .96, .42, .68],
-  ['summit-left', 'path', summitMistLeft, -24, 8, 91, -59, .89, .57, .82],
-  ['road-center', 'path', roadCenterMist, 20, 29, 65, 0, .86, .42, .72],
-  ['summit-gate-left', 'path', summitGateMistLeft, -28, -5, 98, -62, .96, ...summitReveal],
-  ['summit-right', 'path', summitMistRight, 25, -4, 97, 62, .96, ...summitReveal],
-] as const;
+// Stagger whole banks by the first playable stop they cover.
 const campaignFogArt = [
-  ['entry-left', 'path', mapMistLeft, -24, 72, 78, -56, .78, '--fog-entry'],
-  ['entry-right', 'path', mapMistRight, 32, 74, 82, 52, .78, '--fog-entry'],
-  ...mapFog.map(([key, depth, src, stage, x, y, width, travel, density]) =>
-    [key, depth, src, x, y, width, travel, density, `--fog-${stage}-${depth}`] as const),
-  ...upperFogBanks.map(([key, depth, src, x, y, width, travel, density]) =>
-    [key, depth, src, x, y, width, travel, density, `--fog-${key}`] as const),
-];
+  ['entry-left', 'path', mapMistLeft, -24, 72, 78, -68, .78, 1],
+  ['entry-right', 'path', mapMistRight, 32, 74, 82, 66, .78, 1],
+  ['upper-far-left', 'far', mapMistLeft, -22, 16, 83, -42, .60, 5],
+  ['upper-far-right', 'far', mapMistRight, 40, 24, 82, 42, .65, 4],
+  ['lower-far-right', 'far', mapMistRight, 40, 50, 78, 46, .72, 2],
+  ['upper-path-left', 'path', mapMistLeft, -14, 35, 91, -72, .88, 3],
+  ['upper-path-right', 'path', mapMistRight, 38, 42, 77, 66, .74, 3],
+  ['lower-path-left', 'path', mapMistLeft, -16, 49, 85, -74, .78, 2],
+  ['lower-path-right', 'path', mapMistRight, 30, 45, 88, 70, .95, 2],
+  ['lower-near-left', 'near', titleNearMistLeft, -2.2, 67.8, 74, -55, .85, 3],
+  ['terrace-left', 'path', terraceMistLeft, -26, 26, 91, -72, .88, 4],
+  ['terrace-right', 'far', terraceMistRight, 31, 21, 94, 69, .96, 7],
+  ['road-center', 'path', roadCenterMist, 20, 28, 65, 92, .86, 6],
+  ['summit-left', 'path', summitMistLeft, -24, 0, 91, -72, .89, 7],
+  ['summit-right', 'path', summitMistRight, 25, -19, 97, 72, .96, 9],
+  ['summit-gate-left', 'path', summitGateMistLeft, -28, -35, 98, -75, .96, 11],
+] as const;
+
 // Tight pixel crops retain the original scene positions, including the gaps between pavilion columns.
 const mapOccluders = [
   ['middle', mapPavilion, 482, 1675, 418],
@@ -120,7 +110,15 @@ const titleLayers = [
   ['interface', titleInterface],
 ] as const;
 
-export function CampaignTitle({ start }: { start: () => void }) {
+export const titleImages = [titleArt, ...titleLayers.map(([, url]) => url)];
+export const mapImages = [
+  mapArt, summitSkyEye, stageEyeOpen, stageEyeClosed, roadCenterMist,
+  ...Object.values(stageBrushGlyphs),
+  ...campaignFogArt.map(([, , url]) => url),
+  ...mapOccluders.map(([, url]) => url),
+];
+
+export function CampaignTitle({ start, replay }: { start: () => void; replay: () => void }) {
   const [loadedLayers, setLoadedLayers] = useState(0);
   const ready = loadedLayers === titleLayers.length;
 
@@ -135,224 +133,159 @@ export function CampaignTitle({ start }: { start: () => void }) {
         <span className="campaign-eye-flash" />
       </div>
       <h1 id="campaign-title" className="campaign-accessible-text">成符</h1>
-      <p className="campaign-title-motto">
-        <span aria-hidden="true">意到運筆</span>
-        <span aria-hidden="true">一炁成符</span>
-        <span className="campaign-accessible-text">意到運筆，一炁成符</span>
-      </p>
+      <p className="campaign-title-motto">意到運筆，一炁成符</p>
       <button type="button" className="campaign-start" onClick={start}>
         <span className="campaign-accessible-text">開始遊戲</span>
       </button>
+      <button type="button" className="campaign-replay" onClick={replay}>重看開場</button>
     </section>
   );
 }
 
-export function CampaignMap({ cleared, focusStage, back, select }: {
-  cleared: number; focusStage: number; back: () => void; select: (stage: number) => void;
+export function CampaignMap({ cleared, focusStage, back, select, replayTutorial }: {
+  cleared: number; focusStage: number; back: () => void; select: (stage: number) => void; replayTutorial: () => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [revealedStages, setRevealedStages] = useState<ReadonlySet<number>>(() => new Set());
   const [entrySettled, setEntrySettled] = useState(false);
   const [eyeAwake, setEyeAwake] = useState(false);
   const [summitAwake, setSummitAwake] = useState(false);
-  const [hint, setHint] = useState<{ stage: number; text: string } | null>(null);
-  const visibleThrough = Math.max(focusStage, Math.min(cleared + 1, LAST_OPEN_STAGE));
+  const summitUnlocked = cleared >= summitStage - 1;
+  const fullyCleared = cleared >= summitStage;
+  const availableStage = Math.min(cleared + 1, LAST_OPEN_STAGE);
 
   useLayoutEffect(() => {
     const scroller = viewport.current;
-    const node = scroller?.querySelector<HTMLButtonElement>(`[data-stage="${focusStage}"]`);
+    const map = scroller?.querySelector<HTMLDivElement>('.campaign-scroll-art');
+    if (!scroller || !map) return;
     heading.current?.focus({ preventScroll: true });
-    if (!scroller || !node) return;
-    const map = scroller.querySelector<HTMLDivElement>('.campaign-scroll-art');
-    if (!map) return;
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const opened = new Set<number>();
-    const openedBanks = new Set<string>();
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const entryArt = Array.from<HTMLImageElement>(map.querySelectorAll(
+      '.campaign-map-base, [data-fog-bank^="entry-"]',
+    ));
+    const loadDeadline = performance.now() + 1300;
+    let top = 0;
     let home = 0;
-    let height = 0;
+    let bottom = 0;
     let artHeight = 0;
-    let lastClimb = 0;
-    let entering = true;
+    let viewHeight = 0;
+    let duration = 0;
     let entryStart: number | undefined;
-    let eyeTimer = 0;
-    let summitTimer: number | undefined;
-    let summitAwakened = false;
-    let ranges: Array<{ stage: number; start: number; end: number }> = [];
+    let entered = false;
     let frame = 0;
+    let eyeTimer: number | undefined;
+    let summitTimer: number | undefined;
+    let summitOpened = false;
+
+    function stageOffset(stage: number) {
+      return Math.max(0, Math.min(artHeight - viewHeight,
+        artHeight * scrollNodes[stage - 1][1] / 3200 - viewHeight * .56));
+    }
 
     function readLayout() {
-      if (!scroller || !node || !map) return;
-      height = scroller.clientHeight;
+      if (!scroller || !map) return;
+      const previousOffset = scroller.scrollTop + top;
       artHeight = map.offsetHeight;
-      home = Math.min(Math.max(0, scroller.scrollHeight - height), Math.max(0, node.offsetTop - height * .65));
-      ranges = mapRevealStages.map(stage => {
-        const distance = node.offsetTop - artHeight * scrollNodes[stage - 1][1] / 3200;
-        const end = Math.min(home, Math.max(height * .11, distance - height * .085));
-        return {
-          stage,
-          start: Math.max(0, Math.min(end * .8, distance - height * .30)),
-          end,
-        };
-      });
+      viewHeight = scroller.clientHeight;
+      top = Math.floor(stageOffset(availableStage));
+      bottom = Math.max(0, artHeight - viewHeight - top);
+      home = Math.min(bottom, Math.max(0, stageOffset(Math.min(focusStage, availableStage)) - top));
+      map.style.marginTop = `-${top}px`;
+      duration = Math.min(2700, 1050 + (bottom - home) / Math.max(1, viewHeight) * 650);
+      scroller.scrollTop = entered ? previousOffset - top : bottom;
     }
 
-    function paintRouteFog(stage: number, progress: number) {
-      map?.style.setProperty(`--fog-${stage}-near`, String(revealPhase(progress, 0, .63)));
-      map?.style.setProperty(`--fog-${stage}-path`, String(revealPhase(progress, .15, .91)));
-      map?.style.setProperty(`--fog-${stage}-far`, String(revealPhase(progress, .35, 1)));
+    function stageReveal(stage: number, progress: number) {
+      if (stage > availableStage) return 0;
+      if (progress === 1) return 1;
+      const travel = bottom - home;
+      const stageDistance = bottom + top - stageOffset(stage);
+      const arrival = travel > 1 ? Math.max(0, Math.min(1, stageDistance / travel)) : 1;
+      const end = travel > 1 ? Math.min(.9, Math.max(.26, arrival)) : .9;
+      return revealPhase(progress, Math.max(0, end - .34), end);
     }
 
-    function paintReveal() {
-      frame = 0;
-      if (!scroller || !map || !height) return;
-      if (scroller.clientHeight !== height || map.offsetHeight !== artHeight) return;
-      const travel = home - scroller.scrollTop;
-      const canClimb = home > 1;
-      const climbed = canClimb ? travel / home : 1;
-      lastClimb = canClimb ? climbed : 0;
-      let changed = false;
+    function paintFog(progress: number) {
+      if (!map) return;
+      const paint = (name: string, amount: number) => map.style.setProperty(name, String(amount));
+      for (const [name, depth, , , , , , , stage] of campaignFogArt) {
+        const amount = stageReveal(stage, progress);
+        paint(`--fog-${name}`, depth === 'far' ? revealPhase(amount, .18, 1) : amount);
+      }
+      for (let stage = 1; stage <= availableStage; stage++) {
+        paint(`--fog-node-${stage}`, stageReveal(stage, progress));
+      }
+    }
 
-      for (const [key, , , , , , , , start, end] of upperFogBanks) {
-        if (openedBanks.has(key)) continue;
-        const amount = reducedMotion.matches ? 1 : revealPhase(climbed, start, end);
-        map.style.setProperty(`--fog-${key}`, String(amount));
-        if (amount === 1) openedBanks.add(key);
-      }
-
-      for (const { stage, start, end } of ranges) {
-        if (opened.has(stage)) continue;
-        const complete = !canClimb || reducedMotion.matches || travel >= end;
-        const progress = complete ? 1 : Math.max(0, (travel - start) / (end - start));
-        paintRouteFog(stage, progress);
-        if (complete) {
-          opened.add(stage);
-          changed = true;
-        }
-      }
-      for (let stage = LAST_OPEN_STAGE + 1; stage <= scrollNodes.length; stage++) {
-        if (opened.has(stage)) continue;
-        const end = .20 + (stage - LAST_OPEN_STAGE - 1) * .093;
-        const [start, finish] = stage === summitStage ? summitReveal : [end - .12, end];
-        const amount = reducedMotion.matches ? 1 : revealPhase(climbed, start, finish);
-        map.style.setProperty(`--fog-node-${stage}`, String(amount));
-        if (amount === 1) {
-          opened.add(stage);
-          changed = true;
-        }
-      }
-      const atSummit = canClimb && climbed >= summitReveal[1];
-      if (!atSummit) {
+    function checkSummit() {
+      if (!scroller || !entered || !summitUnlocked || fullyCleared || summitOpened) return;
+      if (scroller.scrollTop > viewHeight * .16) {
         window.clearTimeout(summitTimer);
         summitTimer = undefined;
-      } else if (!summitAwakened && summitTimer === undefined) {
-        const awaken = () => {
-          summitAwakened = true;
-          setSummitAwake(true);
-        };
-        if (reducedMotion.matches) awaken();
-        else summitTimer = window.setTimeout(awaken, 1000);
+        return;
       }
-      if (changed) setRevealedStages(new Set(opened));
+      if (summitTimer !== undefined) return;
+      const awaken = () => {
+        summitOpened = true;
+        setSummitAwake(true);
+      };
+      if (motion.matches) awaken();
+      else summitTimer = window.setTimeout(awaken, 650);
     }
-
-    function scheduleReveal() {
-      if (!entering && !frame) frame = window.requestAnimationFrame(paintReveal);
-    }
-
-    function entryFrom() {
-      if (!scroller) return home;
-      const bottom = Math.max(0, scroller.scrollHeight - height);
-      return bottom - home >= height * .08
-        ? Math.min(bottom, home + height * .20)
-        : Math.max(0, home - height * .20);
-    }
-
-    const entryArt = Array.from<HTMLImageElement>(map.querySelectorAll<HTMLImageElement>(
-      '.campaign-map-base, [data-fog-bank^="entry-"], [data-stage="1"] img',
-    ));
-    const entryLoadDeadline = performance.now() + 1300;
 
     function finishEntry() {
-      if (!scroller || !map) return;
-      entering = false;
+      if (!scroller) return;
+      entered = true;
       scroller.scrollTop = home;
-      map.style.setProperty('--fog-entry', '1');
-      for (const stage of mapRevealStages) {
-        if (stage > focusStage) continue;
-        paintRouteFog(stage, 1);
-        opened.add(stage);
-      }
-      setRevealedStages(new Set(opened));
+      paintFog(1);
       setEntrySettled(true);
-      if (reducedMotion.matches) setEyeAwake(true);
-      else eyeTimer = window.setTimeout(() => setEyeAwake(true), 1000);
-      paintReveal();
+      if (motion.matches) setEyeAwake(true);
+      else if (!fullyCleared) eyeTimer = window.setTimeout(() => setEyeAwake(true), 450);
+      checkSummit();
     }
 
     function animateEntry(now: number) {
-      if (!scroller || !map) return;
-      frame = 0;
-      if (reducedMotion.matches) {
+      if (!scroller) return;
+      if (motion.matches) {
         finishEntry();
         return;
       }
-      if (entryStart === undefined && !entryArt.every(img => img.complete) && now < entryLoadDeadline) {
+      if (entryStart === undefined && entryArt.some(img => !img.complete) && now < loadDeadline) {
         frame = window.requestAnimationFrame(animateEntry);
         return;
       }
       entryStart ??= now;
-      const progress = Math.min(1, (now - entryStart) / 720);
+      const progress = Math.min(1, (now - entryStart) / duration);
       if (progress === 1) {
         finishEntry();
         return;
       }
-      const start = entryFrom();
-      const eased = revealPhase(progress, 0, 1);
-      scroller.scrollTop = start + (home - start) * eased;
-      map.style.setProperty('--fog-entry', String(eased));
-      for (const stage of mapRevealStages) {
-        if (stage <= focusStage) paintRouteFog(stage, eased);
-      }
+      scroller.scrollTop = bottom + (home - bottom) * revealPhase(progress, 0, 1);
+      paintFog(revealPhase(progress, 0, 1));
       frame = window.requestAnimationFrame(animateEntry);
-    }
-
-    function resize() {
-      if (!scroller) return;
-      readLayout();
-      if (!entering) scroller.scrollTop = home * (1 - lastClimb);
-      scheduleReveal();
     }
 
     readLayout();
     setEntrySettled(false);
     setEyeAwake(false);
     setSummitAwake(false);
-    setRevealedStages(new Set());
-    for (const [key] of upperFogBanks) map.style.setProperty(`--fog-${key}`, '0');
-    for (const stage of mapRevealStages) paintRouteFog(stage, 0);
-    for (let stage = LAST_OPEN_STAGE + 1; stage <= scrollNodes.length; stage++) {
-      map.style.removeProperty(`--fog-node-${stage}`);
-    }
-    scroller.scrollTop = reducedMotion.matches ? home : entryFrom();
-    map.style.setProperty('--fog-entry', '0');
-    if (reducedMotion.matches) finishEntry();
+    paintFog(0);
+    if (motion.matches) finishEntry();
     else frame = window.requestAnimationFrame(animateEntry);
-    scroller.addEventListener('scroll', scheduleReveal, { passive: true });
-    reducedMotion.addEventListener('change', scheduleReveal);
-    const observer = new ResizeObserver(resize);
+
+    scroller.addEventListener('scroll', checkSummit, { passive: true });
+    const observer = new ResizeObserver(readLayout);
     observer.observe(scroller);
     observer.observe(map);
     return () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(eyeTimer);
       window.clearTimeout(summitTimer);
-      scroller.removeEventListener('scroll', scheduleReveal);
-      reducedMotion.removeEventListener('change', scheduleReveal);
+      scroller.removeEventListener('scroll', checkSummit);
       observer.disconnect();
     };
-  }, [focusStage]);
+  }, [availableStage, focusStage, fullyCleared, summitUnlocked]);
 
   return (
     <section className="campaign-map" aria-labelledby="campaign-map-title">
@@ -360,11 +293,11 @@ export function CampaignMap({ cleared, focusStage, back, select }: {
       <div className="campaign-map-scroll" ref={viewport} tabIndex={0} role="region" data-entry-settled={entrySettled} aria-label="沿山路滑動查看關卡">
         <div className="campaign-scroll-art">
           <img className="campaign-map-base" src={mapArt} width={900} height={3200} alt="" fetchPriority="high" />
-          <img className="campaign-map-summit-eye" data-awake={summitAwake} src={summitSkyEye} alt="" />
-          {campaignFogArt.map(([key, depth, src, x, y, width, travel, density, progressVar]) => (
+          <img className="campaign-map-summit-eye" data-awake={summitUnlocked && (fullyCleared || summitAwake)} data-cleared={fullyCleared} src={summitSkyEye} alt="" />
+          {campaignFogArt.map(([key, depth, src, x, y, width, travel, density]) => (
             <img key={key} data-fog-bank={key} src={src} alt="" className={`campaign-map-fog campaign-map-fog-${depth}`}
               style={{ left: `${x}%`, top: `${y}%`, width: `${width}%`,
-                '--fog-progress': `var(${progressVar}, 0)`, '--fog-travel': `${travel}%`, '--fog-density': density } as CSSProperties} />
+                '--fog-progress': `var(--fog-${key}, 0)`, '--fog-travel': `${travel}%`, '--fog-density': density } as CSSProperties} />
           ))}
           {mapOccluders.map(([depth, src, x, y, width]) => (
             <img key={src} src={src} alt="" className={`campaign-map-occluder campaign-map-occluder-${depth}`}
@@ -372,22 +305,19 @@ export function CampaignMap({ cleared, focusStage, back, select }: {
           ))}
           {scrollNodes.map(([x, y], index) => {
             const stage = index + 1;
-            const state = stage > LAST_OPEN_STAGE ? 'future' : stage <= cleared ? 'cleared' : stage === cleared + 1 ? 'ready' : 'locked';
-            const status = { future: '尚未開放', cleared: '已通關，可重玩', ready: '可挑戰', locked: `先通過第 ${stage - 1} 關` }[state];
-            const covered = (stage === 2 || stage === 3) && stage > visibleThrough && !revealedStages.has(stage);
+            const state = stage <= cleared ? 'cleared' : stage === cleared + 1 ? 'ready' : 'locked';
+            const status = { cleared: '已通關，可重玩', ready: '可挑戰', locked: `先通過第 ${stage - 1} 關` }[state];
+            if (stage > availableStage) return null;
             const summit = stage === summitStage;
-            const awake = summit ? summitAwake : state === 'cleared' || (state === 'ready' && eyeAwake);
-            const fogProgress = stage === 1 ? '--fog-entry' : stage <= LAST_OPEN_STAGE
-              ? `--fog-${stage}-path` : `--fog-node-${stage}`;
+            const awake = summit ? summitUnlocked && (fullyCleared || summitAwake) : state === 'cleared' || (state === 'ready' && eyeAwake);
             return (
               <button key={stage} type="button" className={`campaign-node campaign-node-${state}${summit ? ' campaign-node-summit' : ''}`}
                 data-stage={stage} aria-label={`${summit ? '神廟終關' : `第 ${stage} 關`}，${status}`}
-                disabled={covered || !entrySettled || (state === 'ready' && !awake) ||
-                  (state === 'future' && !revealedStages.has(stage))}
-                data-covered={covered} data-awake={awake}
+                disabled={!entrySettled || !awake}
+                data-awake={awake}
                 style={{ '--node-x': `${x / 9}%`, '--node-y': `${y / 32}%`,
-                  '--node-fog-reveal': `var(${fogProgress}, 0)` } as CSSProperties}
-                onClick={() => state === 'ready' || state === 'cleared' ? select(stage) : setHint({ stage, text: status })}>
+                  '--node-fog-reveal': `var(--fog-node-${stage}, 0)` } as CSSProperties}
+                onClick={() => select(stage)}>
                 {!summit && <>
                   <img className="campaign-node-eye campaign-node-eye-closed" src={stageEyeClosed} alt="" />
                   <img className="campaign-node-eye campaign-node-eye-open" src={stageEyeOpen} alt="" />
@@ -395,18 +325,18 @@ export function CampaignMap({ cleared, focusStage, back, select }: {
                 {!summit && <span className="campaign-node-pupil" aria-hidden="true">
                   <img src={stageBrushGlyphs[`../assets/art/screens/map-layers/stage-brush-${stage}.png`]} alt="" />
                 </span>}
-                {(state === 'ready' || summit) && <span className="campaign-eye-flash campaign-node-flash" aria-hidden="true" />}
+                {state === 'ready' && <span className="campaign-eye-flash campaign-node-flash" aria-hidden="true" />}
                 <img className="campaign-node-veil" src={roadCenterMist} alt="" />
               </button>
             );
           })}
         </div>
       </div>
-      {summitAwake && <span className="campaign-summit-light" aria-hidden="true" />}
+      {summitUnlocked && !fullyCleared && summitAwake && <span className="campaign-summit-light" aria-hidden="true" />}
       <div className="campaign-map-message" role="status">
-        {hint ? <button type="button" onClick={() => setHint(null)} aria-label="關閉關卡提示">{hint.stage === summitStage ? '神廟終關' : `第 ${hint.stage} 關`} · {hint.text}</button>
-          : cleared === LAST_OPEN_STAGE ? <span>已完成目前開放關卡</span> : null}
+        {fullyCleared && <span>已完成目前開放關卡</span>}
       </div>
+      <button type="button" className="campaign-map-tutorial" onClick={replayTutorial}>重看教學</button>
       <button type="button" className="campaign-map-back" onClick={back}><ArrowLeft size={16} aria-hidden="true" />返回</button>
     </section>
   );

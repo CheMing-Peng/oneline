@@ -3,11 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useCampaignMusic } from './utils/useCampaignMusic';
+import { useSceneImages } from './utils/useSceneImages';
+import { battleImages, bossBanners, musterImages, prologueImages } from './utils/campaignImages';
+import { SoundControl } from './components/SoundControl';
 import { BattleImpact, GamePuzzle, Hero, HeroHitFeedback, EnemyBoss, Position } from './types';
 import { generatePuzzle, parsePlayerPathSegments, planNextRound, validateNextStep } from './utils/generator';
 import { HEROES_TEMPLATES, getEnemyBossTemplates, generateEnemyRoundMoves } from './utils/rpgConfig';
 import { applyShieldedDamage, calculateHeroAction, calculateEnemyAction, describeEnemyDamage } from './utils/combatEngine';
+import { describeWeakEntry, hitsWeakEntry, prepareBossBoard, WEAK_ENTRY_BONUS } from './utils/bossMechanics';
+import { futureBossArt } from './utils/bossArt';
 import { getSkillIcon, resolveHeroSkill } from './utils/heroSkills';
 import GameBoard from './components/GameBoard';
 import { ROUND_SHIFT_DURATION, type RoundShiftState } from './components/RoundShift';
@@ -15,11 +21,13 @@ import { HeroPortrait } from './components/HeroPortrait';
 import { SkillIcon } from './components/SkillIcon';
 import { BookOpen, Check, Plus, RotateCcw, ScrollText, Swords } from 'lucide-react';
 import { PartyRoster, RitualMenu, RuleScroll, SealConfirmation } from './components/RitualSheets';
-import { CampaignMap, CampaignTitle, LAST_OPEN_STAGE, readCampaign, saveCampaign } from './components/CampaignScreens';
+import { CampaignMap, CampaignTitle, mapImages, titleImages, LAST_OPEN_STAGE, readCampaign, saveCampaign } from './components/CampaignScreens';
+import {
+  CampaignPrologue, TutorialCoach, hasSeenPrologue, rememberPrologue, sameTutorialCell,
+  tutorialBoss, tutorialCheckpoint, tutorialHeroId, tutorialPartnerId, tutorialPuzzle, type TutorialStep,
+} from './components/CampaignPrologue';
+import { CampaignStory, hasSeenOpening, isChapterStory, rememberOpening, storyImages, victoryLines, type StoryId } from './components/CampaignStory';
 import { BossTotem, TotemIcon } from './components/TotemIcon';
-import forestBanner from './assets/art/boss/forest-banner.webp';
-import gearBanner from './assets/art/boss/gear-banner.webp';
-import eclipseBanner from './assets/art/boss/eclipse-banner.webp';
 import autoOff from './assets/art/battle/auto-off.png';
 import autoOn from './assets/art/battle/auto-on.png';
 
@@ -42,9 +50,29 @@ const oracleSurfaces = {
   '--grain': 'url('+art4+')',
 } as React.CSSProperties;
 
-const bossBanners = { forest: forestBanner, gear: gearBanner, eclipse: eclipseBanner };
+const heroIntroductions = [
+  { role: '穩定物攻', usage: '短線也有固定傷害，長線能提高輸出。', effects: ['造成物理傷害', '提高物理傷害', '每多一格再增傷'] },
+  { role: '法術輸出', usage: '短線就能打出法術傷害，長線能觸發更強的招式。', effects: ['造成法術傷害', '提高法術傷害', '每多一格再增傷'] },
+  { role: '治療', usage: '短線救生命比例最低的隊友，6 格起治療全體存活隊友。', effects: ['治療生命比例最低的隊友', '提高單體治療量', '治療全體存活隊友'] },
+  { role: '暴擊輸出', usage: '分給牠至少 5 格，就能必定暴擊。', effects: ['有機率暴擊', '提高暴擊率，5 格起必定暴擊', '必定暴擊，長線再增傷'] },
+  { role: '全隊護盾', usage: '讓牠在王反擊前出招，護盾才來得及吸收傷害。', effects: ['為全隊加上共享護盾', '提高共享護盾', '每多一格再加厚護盾'] },
+  { role: '後續增傷', usage: '讓牠先出招，本回合後續攻擊的隊友才能吃到增傷。', effects: ['小幅傷害，後續傷害提高', '提高後續傷害加成', '每多一格再提高增傷'] },
+];
+const musterHintKey = 'chengfu-muster-hint-v1';
 
-type Detail = 'menu' | 'boss' | 'party' | 'report' | 'rules' | 'leave' | 'reteam' | number;
+const volumeKey = 'chengfu-volume-v1';
+
+function readVolume() {
+  try {
+    const stored = localStorage.getItem(volumeKey);
+    const volume = stored === null ? 100 : Number(stored);
+    return Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : 100;
+  } catch {
+    return 100;
+  }
+}
+
+type Detail = 'stage' | 'menu' | 'boss' | 'party' | 'report' | 'rules' | 'leave' | 'reteam' | number;
 type BattleEvent = { step: number; heroId?: number; boss?: boolean; kind: 'attack' | 'heal' | 'shield' | 'buff' | 'fall'; source: string; target: string; amount?: number; incoming?: number; absorbed?: number };
 
 function eventText(event: BattleEvent) {
@@ -57,7 +85,23 @@ function eventText(event: BattleEvent) {
 }
 
 export default function App() {
-  const [scene, setScene] = useState<'title' | 'map' | 'play'>('title');
+  const [scene, setScene] = useState<'title' | 'prologue' | 'map' | 'play'>('title');
+  const [story, setStory] = useState<StoryId | null>(() => hasSeenOpening() ? null : 'opening');
+  const [storyDeparture, setStoryDeparture] = useState<StoryId | null>(null);
+  useEffect(() => {
+    if (storyDeparture === null) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = window.setTimeout(() => {
+      setStory(storyDeparture);
+      setStoryDeparture(null);
+    }, reduced ? 0 : 280);
+    return () => window.clearTimeout(timer);
+  }, [storyDeparture]);
+  const [storyArrival, setStoryArrival] = useState(0);
+  const [firstVictory, setFirstVictory] = useState(false);
+  const [tutorialReplay, setTutorialReplay] = useState(false);
+  const [prologueSeen, setPrologueSeen] = useState(hasSeenPrologue);
+  const [tutorialStep, setTutorialStep] = useState<TutorialStep | null>(null);
   const [puzzle, setPuzzle] = useState<GamePuzzle | null>(null);
   const [playerPath, setPlayerPath] = useState<{ r: number; c: number }[]>([]);
   const [gameState, setGameState] = useState<'PLAYING' | 'WON' | 'LOST'>('PLAYING');
@@ -67,6 +111,8 @@ export default function App() {
   const [partyShield, setPartyShield] = useState<number>(0);
   const [roundDamageMultiplier, setRoundDamageMultiplier] = useState<number>(1.0);
   const [isTeamSelecting, setIsTeamSelecting] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean | null>(null);
+  const [volume, setVolume] = useState(readVolume);
 
   // RPG State elements
   const [levelIndex, setLevelIndex] = useState<number>(1);
@@ -88,6 +134,8 @@ export default function App() {
   const sheetPointer = useRef<{ id: number; x: number; y: number; source: 'backdrop' | 'handle' } | null>(null);
   const boardEntry = useRef<HTMLSpanElement>(null);
   const outcomeEntry = useRef<HTMLHeadingElement>(null);
+  const musterHintSeen = useRef(false);
+  const [showMusterHint, setShowMusterHint] = useState(false);
   const musterEntry = useRef<HTMLHeadingElement>(null);
   const sheetTitle = useRef<HTMLHeadingElement>(null);
   const sheetOpener = useRef<HTMLElement | null>(null);
@@ -109,7 +157,76 @@ export default function App() {
   const [report, setReport] = useState<BattleEvent[] | null>(null);
   const [roundShiftFrom, setRoundShiftFrom] = useState<RoundShiftState | null>(null);
   const roundShiftTimer = useRef<number | null>(null);
+  const playableStage = Math.min(clearedStage + 1, LAST_OPEN_STAGE);
+  const returningPlayer = clearedStage > 0 || prologueSeen;
+  const currentBossArt = currentBoss.artId;
+  const inTutorial = tutorialStep !== null;
+  const imagePlan = useMemo(() => {
+    const stageOne = getEnemyBossTemplates(1).artId;
+    if (story !== null) {
+      const upcoming = story === 'opening' ? titleImages
+        : story === 'foothill' ? [...prologueImages, ...musterImages(stageOne)]
+          : story >= 10 ? mapImages : musterImages(getEnemyBossTemplates(story + 1).artId);
+      return { current: [art4, ...storyImages(story)], upcoming };
+    }
+    if (scene === 'title') {
+      return { current: [art4, ...titleImages], upcoming: returningPlayer ? mapImages : storyImages('foothill') };
+    }
+    if (scene === 'prologue') {
+      return { current: prologueImages, upcoming: battleImages(tutorialBoss.artId) };
+    }
+    if (scene === 'map') {
+      return {
+        current: mapImages,
+        upcoming: [...musterImages(getEnemyBossTemplates(playableStage).artId), ...storyImages('foothill')],
+      };
+    }
+    if (isTeamSelecting) {
+      const stageArt = getEnemyBossTemplates(levelIndex).artId;
+      return { current: musterImages(stageArt), upcoming: battleImages(stageArt) };
+    }
+    const nextStage = Math.min(levelIndex + 1, LAST_OPEN_STAGE);
+    const upcoming = inTutorial ? [...musterImages(stageOne), ...mapImages] : [
+      ...(isChapterStory(levelIndex) ? storyImages(levelIndex) : []),
+      ...musterImages(getEnemyBossTemplates(nextStage).artId),
+      ...mapImages,
+    ];
+    return { current: battleImages(currentBossArt), upcoming };
+  }, [story, scene, returningPlayer, playableStage, levelIndex, isTeamSelecting, currentBossArt, inTutorial]);
+  const sceneImages = useSceneImages(imagePlan.current, imagePlan.upcoming);
+  const sceneReady = sceneImages.ready && soundEnabled !== null;
+
+  const musicTrack = !sceneReady || story !== null || storyDeparture !== null || scene === 'prologue'
+    ? null
+    : scene === 'map' || isTeamSelecting
+      ? 'campaign'
+      : scene === 'play' && gameState === 'PLAYING' ? 'boss' : null;
+  const { unlock, playBell } = useCampaignMusic(musicTrack, soundEnabled ? volume / 100 : 0);
+
+  const chooseSound = (enabled: boolean) => {
+    if (enabled) unlock();
+    setSoundEnabled(enabled);
+  };
+  const changeVolume = (value: number) => {
+    setVolume(value);
+    try { localStorage.setItem(volumeKey, String(value)); } catch { /* Keep the in-session setting. */ }
+  };
+
   const battleInputLocked = isResolvingBattle || isAutoDrawing || roundShiftFrom !== null;
+  const tutorialDiagram = tutorialStep === 'counter-intro' || tutorialStep === 'chain-intro' ? tutorialStep : undefined;
+  const bossGuide = detail === 'boss' && (tutorialStep === 'boss-detail' || tutorialStep === 'boss-detail-close') ? tutorialStep : null;
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!panel || !bossGuide) return;
+    if (bossGuide === 'boss-detail-close') {
+      panel.scrollTop = 0;
+      panel.querySelector<HTMLButtonElement>('.boss-guide-close')?.focus({ preventScroll: true });
+    } else {
+      panel.querySelector('.boss-round-guide')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [bossGuide]);
+
+  const tutorialCanDraw = tutorialStep === 'draw' || tutorialStep === 'release';
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -137,14 +254,19 @@ export default function App() {
       if (sheetOpener.current?.isConnected) sheetOpener.current.focus({ preventScroll: true });
       sheetOpener.current = null;
     }
-  }, [detail]);
+  }, [detail, sceneReady]);
 
   useEffect(() => {
+    if (tutorialStep && gameState === 'PLAYING' && !isTeamSelecting) return;
     window.scrollTo(0, 0);
     const target = isTeamSelecting ? musterEntry.current :
       gameState === 'PLAYING' ? boardEntry.current : outcomeEntry.current;
     target?.focus({ preventScroll: true });
-  }, [scene, isTeamSelecting, gameState, levelIndex]);
+  }, [scene, isTeamSelecting, gameState, levelIndex, tutorialStep, story, sceneReady]);
+
+  useEffect(() => {
+    if ((tutorialStep === 'boss-detail' || tutorialStep === 'boss-detail-close') && detail === null) setTutorialStep('draw-intro');
+  }, [detail, tutorialStep]);
 
   const stopBattleTimers = () => {
     if (timer.current !== null) clearInterval(timer.current);
@@ -159,9 +281,7 @@ export default function App() {
     setIsResolvingBattle(false);
   };
 
-  const initNewBattle = (lvl: number, overrideHeroIds?: number[]) => {
-    const activeIds = overrideHeroIds || selectedHeroIds;
-    const newPuzzle = generatePuzzle('EASY', activeIds);
+  const initializeBattle = (newPuzzle: GamePuzzle, boss: EnemyBoss, activeIds: number[]) => {
     setPuzzle(newPuzzle);
     stopBattleTimers();
     setPlayerPath([]);
@@ -169,6 +289,7 @@ export default function App() {
     setTargetImpacts([]);
     setHeroHitFeedback({});
     setGameState('PLAYING');
+    setFirstVictory(false);
     setUnlockedStage(null);
     setBattleTimelineStep(0);
     setNotice('');
@@ -182,11 +303,21 @@ export default function App() {
     const selectedTemplates = HEROES_TEMPLATES.filter(h => activeIds.includes(h.id));
     setHeroes(JSON.parse(JSON.stringify(selectedTemplates)));
 
-    // Generate Boss based on level index
-    const boss = getEnemyBossTemplates(lvl);
-    // Pre-roll first round moves
-    boss.currentRoundMoves = generateEnemyRoundMoves(boss);
     setCurrentBoss(boss);
+  };
+
+  const initNewBattle = (lvl: number, overrideHeroIds?: number[]) => {
+    const activeIds = overrideHeroIds || selectedHeroIds;
+    const boss = getEnemyBossTemplates(lvl);
+    const newPuzzle = prepareBossBoard(generatePuzzle('EASY', activeIds), boss, activeIds);
+    boss.currentRoundMoves = generateEnemyRoundMoves(boss);
+    initializeBattle(newPuzzle, boss, activeIds);
+  };
+
+  const startTutorial = () => {
+    setTutorialStep('inspect-intro');
+    setScene('play');
+    initializeBattle(tutorialPuzzle, tutorialBoss, [tutorialHeroId, tutorialPartnerId]);
   };
 
   const handlePathChange = (newPath: { r: number; c: number }[]) => {
@@ -202,6 +333,17 @@ export default function App() {
   };
 
   const openTeam = (mode: typeof teamMode) => {
+    let showHint = !musterHintSeen.current;
+    if (showHint) {
+      musterHintSeen.current = true;
+      try {
+        showHint = localStorage.getItem(musterHintKey) !== '1';
+        if (showHint) localStorage.setItem(musterHintKey, '1');
+      } catch {
+        // Show once per session when storage is unavailable.
+      }
+    }
+    setShowMusterHint(showHint);
     teamSelectionActive.current = true;
     setDetail(null);
     setDraftTeam(selectedHeroIds);
@@ -235,20 +377,62 @@ export default function App() {
     openTeam('map');
   };
 
+  const finishPrologue = () => {
+    stopBattleTimers();
+    setDetail(null);
+    setTutorialStep(null);
+    if (tutorialReplay) {
+      setTutorialReplay(false);
+      showMap(mapFocus);
+      return;
+    }
+    setPrologueSeen(true);
+    rememberPrologue();
+    openStage(1);
+  };
+
+  const inspectBoss = () => {
+    if (tutorialStep === 'inspect') setTutorialStep('boss-detail');
+    showDetail('boss');
+  };
+
+  const tutorialLimit = tutorialStep === 'release' || tutorialStep === 'release-intro'
+    ? tutorialPuzzle.solution.length : tutorialCheckpoint;
+
+  const finishTutorialStroke = (path: Position[]) => {
+    if (tutorialStep === 'draw' && path.length === tutorialCheckpoint) setTutorialStep('counter-intro');
+  };
+
+  const tapTutorialCell = (position: Position) => {
+    if (!tutorialCanDraw || battleInputLocked) return;
+    if (sameTutorialCell(playerPath.at(-2), position)) {
+      setPlayerPath(playerPath.slice(0, -1));
+    } else if (playerPath.length < tutorialLimit && sameTutorialCell(tutorialPuzzle.solution[playerPath.length], position)) {
+      const next = [...playerPath, position];
+      setPlayerPath(next);
+      finishTutorialStroke(next);
+    } else if (sameTutorialCell(playerPath.at(-1), position)) {
+      finishTutorialStroke(playerPath);
+    }
+  };
+
   // Turn Resolution Engine
   const handleExecuteAttack = (activePath: Position[]) => {
     if (!puzzle || gameState !== 'PLAYING' || timer.current !== null || autoTimer.current !== null || roundShiftTimer.current !== null) return;
 
     // Must reach Boss to trigger
+    if (tutorialStep && tutorialStep !== 'release') return;
     const tip = activePath[activePath.length - 1];
     if (!tip || tip.r !== puzzle.endPoint.r || tip.c !== puzzle.endPoint.c) return;
     const start = activePath[0];
-    if (!heroes.some(hero => hero.id === puzzle.grid[start.r][start.c].heroId && hero.currentHp > 0)
+    const startCell = puzzle.grid[start.r][start.c];
+    if (startCell.frozen || !heroes.some(hero => hero.id === startCell.heroId && hero.currentHp > 0)
       || activePath.some((cell, index) => index > 0 && !validateNextStep(activePath[index - 1], cell, activePath.slice(0, index), puzzle).valid)) return;
     setPlayerPath(activePath);
 
     // Capture current segments
     const segments = parsePlayerPathSegments(activePath, puzzle.grid, heroes);
+    const entryBonus = hitsWeakEntry(puzzle, activePath) ? WEAK_ENTRY_BONUS : 1;
     // Lock board and set resolver active
     setRoundStartHeroes(heroes);
     setIsResolvingBattle(true);
@@ -264,6 +448,8 @@ export default function App() {
     let localBoss = JSON.parse(JSON.stringify(currentBoss)) as EnemyBoss;
     let localShield = 0;
     let localDamageMultiplier = 1.0;
+    let sealNext = false;
+    let freezeNext = false;
     let pendingFinish: 'WON' | 'LOST' | 'NEXT' | null = null;
 
     timer.current = setInterval(() => {
@@ -278,9 +464,14 @@ export default function App() {
         setTargetImpacts([]);
         setHeroHitFeedback({});
         setRoundStartHeroes(null);
-        if (pendingFinish === 'NEXT') {
+        if (pendingFinish === 'NEXT' && tutorialStep) {
+          setGameState('LOST');
+        } else if (pendingFinish === 'NEXT') {
           const nextBoss = { ...localBoss, currentRoundMoves: generateEnemyRoundMoves(localBoss) };
-          const { puzzle: nextPuzzle, routes } = planNextRound(puzzle, localHeroes.filter(hero => hero.currentHp > 0).map(hero => hero.id));
+          const livingIds = localHeroes.filter(hero => hero.currentHp > 0).map(hero => hero.id);
+          const frozenId = freezeNext && livingIds.length > 1 ? livingIds[Math.floor(Math.random() * livingIds.length)] : undefined;
+          const { puzzle: layout, routes } = planNextRound(puzzle, livingIds, frozenId);
+          const nextPuzzle = prepareBossBoard(layout, nextBoss, livingIds, sealNext, frozenId);
           setPuzzle(nextPuzzle);
           setCurrentBoss(nextBoss);
           setPlayerPath([]);
@@ -295,11 +486,12 @@ export default function App() {
         } else {
           setAutoEnabled(false);
           setGameState(pendingFinish);
-          if (pendingFinish === 'WON') {
+          if (!tutorialStep && pendingFinish === 'WON') {
+            setFirstVictory(levelIndex > clearedStage);
             if (levelIndex > clearedStage && levelIndex < LAST_OPEN_STAGE) setUnlockedStage(levelIndex + 1);
             setClearedStage(previous => Math.max(previous, levelIndex));
           }
-          setStreak(previous => pendingFinish === 'WON' ? previous + 1 : 0);
+          if (!tutorialStep) setStreak(previous => pendingFinish === 'WON' ? previous + 1 : 0);
         }
         return;
       }
@@ -317,6 +509,8 @@ export default function App() {
       // 1. Process enemy boss moves resolving at this step FIRST (使用抽離的 combatEngine 進行傷害計算，優先結算王招式)
       const enemyMove = localBoss.currentRoundMoves.find(m => m.resolveStep === currentStep);
       if (enemyMove && localBoss.currentHp > 0) {
+        sealNext ||= enemyMove.nextRoundEffect === 'seal';
+        freezeNext ||= enemyMove.nextRoundEffect === 'freeze';
         const isStaying = currentStep > activePath.length;
         const damageMultiplier = isStaying ? 1.5 : 1.0;
         const res = calculateEnemyAction(enemyMove, localHeroes);
@@ -344,7 +538,7 @@ export default function App() {
           const skill = resolveHeroSkill(actingHero, activeSeg.cellCount);
           const source = actingHero.name + ' · ' + skill.name;
           if (res.bossHpChange !== 0) {
-            const incoming = -res.bossHpChange;
+            const incoming = Math.floor(-res.bossHpChange * entryBonus);
             const hit = applyShieldedDamage(incoming, localBoss.currentHp, localBoss.shield);
             localBoss.shield = hit.shield;
             localBoss.currentHp = hit.hp;
@@ -430,10 +624,13 @@ export default function App() {
   };
 
   const handleAutoDraw = () => {
-    if (scene !== 'play' || !puzzle || !autoEnabled || isResolvingBattle || isTeamSelecting || detail !== null ||
+    if (!sceneReady || scene !== 'play' || tutorialStep || !puzzle || !autoEnabled || isResolvingBattle || isTeamSelecting || detail !== null ||
         timer.current !== null || autoTimer.current !== null || roundShiftTimer.current !== null || gameState !== 'PLAYING') return;
 
-    const isLivingStart = (pos: Position) => heroes.some(hero => hero.id === puzzle.grid[pos.r][pos.c].heroId && hero.currentHp > 0);
+    const isLivingStart = (pos: Position) => {
+      const cell = puzzle.grid[pos.r][pos.c];
+      return !cell.frozen && !cell.isObstacle && heroes.some(hero => hero.id === cell.heroId && hero.currentHp > 0);
+    };
     const findRoute = (path: Position[]): Position[] | undefined => {
       const tip = path[path.length - 1];
       if (puzzle.grid[tip.r][tip.c].isEnd) return path;
@@ -487,7 +684,9 @@ export default function App() {
     setDraftTeam(prev => prev.includes(id) ? prev.filter(value => value !== id) : prev.length < 4 ? [...prev, id] : [...prev.slice(1), id]);
   };
 
-  const inspectedHero = typeof detail === 'number' ? heroes.find(hero => hero.id === detail) : undefined;
+  const inspectedHero = typeof detail === 'number'
+    ? (isTeamSelecting ? HEROES_TEMPLATES : heroes).find(hero => hero.id === detail)
+    : undefined;
 
 
   const visibleReport: {step: number; events: BattleEvent[]}[] = [];
@@ -501,33 +700,89 @@ export default function App() {
   }
 
   const selectedTemplates = HEROES_TEMPLATES.filter(hero => draftTeam.includes(hero.id));
-  const heroDetails = (hero: Hero) => (
-    <>
-      <p>{hero.currentHp} / {hero.maxHp} HP</p>
-      <p>{hero.desc}</p>
-      <ul className="sheet-list">{hero.skills?.map(skill => <li key={skill.name}><strong className="skill-label"><SkillIcon kind={getSkillIcon(hero, skill)} scope={skill.scope} />{skill.name} · {skill.minCells} 格起</strong><p>{skill.desc}</p></li>)}</ul>
-    </>
-  );
-  const bossBanner = bossBanners[currentBoss.artId];
+  const newBossArt = futureBossArt(currentBoss.artId);
+  const bossBanner = newBossArt?.banner ?? bossBanners[currentBoss.artId as keyof typeof bossBanners];
+  const stageBoss = isTeamSelecting ? getEnemyBossTemplates(levelIndex) : null;
+  const stageBanner = stageBoss && (futureBossArt(stageBoss.artId)?.banner ?? bossBanners[stageBoss.artId as keyof typeof bossBanners]);
+  const stageMoves = stageBoss?.movesPool ?? [];
+  const stageMechanics = [
+    stageMoves.some(move => move.nextRoundEffect === 'seal') && '封格',
+    stageMoves.some(move => move.nextRoundEffect === 'freeze') && '鎮封',
+    stageBoss?.directionalWeakness && '方向弱點',
+  ].filter(Boolean).join('・');
+  const stageSummary = stageBoss?.artId === '04-stone-guardian'
+    ? '雙狛鎮守山道，落石會封住下一回合的一個空格。'
+    : stageMechanics ? `留意本關機制：${stageMechanics}。` : '依反擊預告安排路線與出招順序。';
   const eventMark = (event: BattleEvent) => event.boss ? <BossTotem id={currentBoss.artId} className="inline-unit-mark" /> :
     event.heroId !== undefined ? <TotemIcon id={event.heroId} className="inline-unit-mark" /> : null;
   const title = inspectedHero?.name ?? ({
-    menu: '遊戲選單', boss: currentBoss.name.split(' • ')[0], party: '隊伍', report: '回合戰報', rules: '畫線規則',
+    stage: '關卡資訊', menu: '遊戲選單', boss: currentBoss.name.split(' • ')[0], party: '隊伍', report: '回合戰報', rules: '畫線規則',
     leave: '返回地圖', reteam: '調整隊伍'
   } as Record<string, string>)[String(detail)];
   const ritualDetail = detail === 'party' || detail === 'menu' || detail === 'leave' || detail === 'reteam' || detail === 'rules';
   const mapProgressStage = Math.min(clearedStage + 1, LAST_OPEN_STAGE);
-  const canAdvance = gameState === 'WON' && levelIndex < LAST_OPEN_STAGE;
+  const chapterStory = firstVictory && isChapterStory(levelIndex) ? levelIndex : null;
+  const finishStory = (skipped = false) => {
+    setStoryArrival(previous => previous + 1);
+    setStory(null);
+    if (story === 'opening') {
+      rememberOpening();
+    } else if (story === 'foothill') {
+      if (skipped) finishPrologue();
+      else setScene('prologue');
+    } else {
+      setFirstVictory(false);
+      if (story === 10 || story === 11) showMap(LAST_OPEN_STAGE);
+    }
+  };
+  const canAdvance = !tutorialStep && gameState === 'WON' && levelIndex < LAST_OPEN_STAGE;
   return (
     <main className="mobile-game" style={oracleSurfaces}>
-      {scene === 'title' ? <CampaignTitle start={() => showMap(mapProgressStage)} /> :
-        scene === 'map' ? <CampaignMap cleared={clearedStage} focusStage={mapFocus} back={() => setScene('title')} select={openStage} /> :
+      {(soundEnabled === null || (sceneReady && scene === 'title' && story === null && storyDeparture === null)) && (
+        <SoundControl enabled={soundEnabled} volume={volume} onEnabled={chooseSound} onVolume={changeVolume} />
+      )}
+      {!sceneReady ? (
+        <div className="game-scene-loading" aria-busy={!sceneImages.ready && !sceneImages.failed}>
+          {soundEnabled !== null && (sceneImages.failed ? (
+            <>
+              <p role="alert">場景素材載入失敗</p>
+              <button type="button" onClick={sceneImages.retry}>重新載入</button>
+            </>
+          ) : (
+            <div role="status"><span className="game-loading-spinner" aria-hidden="true" />場景載入中</div>
+          ))}
+        </div>
+      ) : <>
+      {story !== null ? <CampaignStory id={story} playBell={playBell} finish={() => finishStory()} skip={() => finishStory(true)} /> :
+        scene === 'title' ? <CampaignTitle replay={() => setStoryDeparture('opening')} start={() => {
+        if (clearedStage > 0 || prologueSeen) showMap(mapProgressStage);
+        else setStoryDeparture('foothill');
+      }} /> :
+        scene === 'prologue' ? <CampaignPrologue start={() => { setStoryArrival(previous => previous + 1); startTutorial(); }}
+          skip={() => { setStoryArrival(previous => previous + 1); finishPrologue(); }} /> :
+        scene === 'map' ? <CampaignMap cleared={clearedStage} focusStage={mapFocus} back={() => setScene('title')} select={openStage} replayTutorial={() => {
+          setTutorialReplay(true);
+          setStoryDeparture('foothill');
+        }} /> :
         isTeamSelecting ? (
         <section className="team-screen muster-screen scene-enter" aria-label="出戰整備">
           <header className="muster-header">
             <p className="mobile-caption">第 {levelIndex} 關</p>
             <h1 ref={musterEntry} tabIndex={-1}>出戰整備</h1>
           </header>
+          {stageBoss && (
+            <section className="muster-briefing" aria-label="Boss 簡介">
+              {stageBanner && <img className="muster-briefing-art" src={stageBanner} alt="" />}
+              <div className="muster-briefing-copy">
+                <h2>{stageBoss.name.split(' • ')[0]}</h2>
+                <p>{stageSummary}</p>
+                <div className="muster-briefing-actions">
+                  {stageMechanics && <span>{stageMechanics}</span>}
+                  <button type="button" aria-haspopup="dialog" onClick={() => showDetail('stage')}>關卡資訊</button>
+                </div>
+              </div>
+            </section>
+          )}
           <div className="muster-altar">
             <div className="team-slots muster-slots" aria-label="上陣位置">
               {Array.from({ length: 4 }, (_, index) => {
@@ -541,15 +796,20 @@ export default function App() {
             </div>
             <p className="muster-count" aria-live="polite">上陣 {draftTeam.length} / 4</p>
           </div>
-          <div className="team-candidates muster-candidates">
+          {showMusterHint && <p className="muster-role-hint">點英雄名字，查看用法與技能格數。</p>}
+          <div className="team-candidates muster-candidates" aria-label="可選英雄">
             {HEROES_TEMPLATES.map(hero => {
               const enlisted = draftTeam.includes(hero.id);
               return (
                 <article key={hero.id} className={enlisted ? 'muster-enlisted' : ''}>
                   <HeroPortrait id={hero.id} className="muster-portrait" />
-                  <details><summary><TotemIcon id={hero.id} className="muster-row-mark" />{hero.name}</summary>{heroDetails(hero)}</details>
+                  <button type="button" className="muster-hero-info" aria-haspopup="dialog" onClick={() => { setShowMusterHint(false); showDetail(hero.id); }}>
+                    <TotemIcon id={hero.id} className="muster-row-mark" />
+                    <span className="muster-hero-label"><span>{hero.name}</span><small>{heroIntroductions[hero.id]?.role}</small></span>
+                  </button>
                   <button type="button" className="muster-stamp" aria-pressed={enlisted} aria-label={hero.name + ' ' + (enlisted ? '已上陣' : '加入')} onClick={() => toggleDraftHero(hero.id)}>
-                    {enlisted ? <Check aria-hidden="true" size={15} /> : <Plus aria-hidden="true" size={15} />}{enlisted ? '已上陣' : '加入'}
+                    {enlisted ? <Check aria-hidden="true" size={15} /> : <Plus aria-hidden="true" size={15} />}
+                    <span className="muster-stamp-label">{enlisted ? '已上陣' : '加入'}</span>
                   </button>
                 </article>
               );
@@ -568,6 +828,8 @@ export default function App() {
         </section>
       ) : puzzle && (
         <section className={gameState === 'PLAYING' ? 'battle-scene battle-altar' : 'battle-outcome-shell'} data-boss={currentBoss.artId}
+          data-boss-phase={currentBoss.halfHealthPatterns && currentBoss.currentHp * 2 <= currentBoss.maxHp ? 'awakened' : undefined}
+          style={newBossArt && { '--terminal-art': `url("${newBossArt.terminal}")`, '--terminal-burn-art': `url("${newBossArt.burn}")` } as React.CSSProperties}
           data-boss-hit={targetImpacts.some(impact => impact.target === 'boss' && impact.hpDamage) ? battleTimelineStep % 2 : undefined}>
           {gameState === 'PLAYING' && currentBoss.artId !== 'forest' && (
             <div className={currentBoss.currentHp <= 0 ? 'boss-banner defeated-emblem' : 'boss-banner'} aria-hidden="true">
@@ -577,17 +839,21 @@ export default function App() {
           )}
           <header className="game-top ritual-header scene-enter">
             <span ref={boardEntry} tabIndex={-1} className="chapter-inscription">
-              <strong>第 {levelIndex} 關</strong>
+              <strong>{tutorialStep ? '序章' : `第 ${levelIndex} 關`}</strong>
             </span>
             {gameState === 'PLAYING' && <div className="altar-header-actions">
               {partyShield > 0 && <output className="shield-readout" aria-label={`我方共享護盾 ${partyShield} 點`}>
                 <SkillIcon kind="defense" />{partyShield}
               </output>}
-              <button type="button" className="menu-seal" onClick={() => showDetail('menu')}><BookOpen aria-hidden="true" size={16} />選單</button>
+              <button type="button" className="menu-seal" onClick={tutorialStep ? finishPrologue : () => showDetail('menu')}><BookOpen aria-hidden="true" size={16} />{tutorialStep ? '略過教學' : '選單'}</button>
             </div>}
           </header>
           {gameState === 'PLAYING' && <>
-          <button type="button" className="boss-stage" aria-label="查看 Boss 詳情" onClick={() => showDetail('boss')} disabled={battleInputLocked} />
+          <button type="button" className="boss-stage" aria-label="查看 Boss 詳情" onClick={inspectBoss}
+            data-tutorial-spotlight={tutorialStep === 'inspect' || undefined}
+            disabled={battleInputLocked || Boolean(tutorialStep && tutorialStep !== 'inspect')}>
+            {tutorialStep === 'inspect' && <span className="tutorial-spotlight" aria-hidden="true" />}
+          </button>
           <div className="altar-hud">
             <span className="altar-nameplate">{currentBoss.name.split(' • ')[0]}</span>
             <div className="altar-meter-row">
@@ -599,7 +865,7 @@ export default function App() {
               {currentBoss.shield > 0 && <output className="shield-readout boss-shield-readout" aria-label={`Boss 護盾 ${currentBoss.shield} 點`}>
                 <SkillIcon kind="defense" side="boss" />{currentBoss.shield}
               </output>}
-              <button type="button" className="altar-auto" aria-label="持續自動繪製並出招" aria-pressed={autoEnabled} onClick={toggleAuto}>
+              <button type="button" className="altar-auto" aria-label="持續自動繪製並出招" aria-pressed={autoEnabled} onClick={toggleAuto} disabled={Boolean(tutorialStep)}>
                 <img src={autoOff} alt="" width="34" height="34" />
                 <img src={autoOn} alt="" width="34" height="34" />
               </button>
@@ -614,9 +880,16 @@ export default function App() {
                 roundShiftFrom={roundShiftFrom}
                 targetImpacts={targetImpacts} impactStep={battleTimelineStep} heroHitFeedback={heroHitFeedback}
                 highlightedCell={highlightedCell}
-                onDrawingEnd={handleExecuteAttack} onInspect={showDetail} />
+                onDrawingEnd={handleExecuteAttack} onInspect={showDetail}
+                inputDisabled={Boolean(tutorialStep && !tutorialCanDraw)}
+                tutorialDiagram={tutorialDiagram}
+                practice={tutorialStep && tutorialStep !== 'inspect-intro' && tutorialStep !== 'inspect' && tutorialStep !== 'boss-detail' && tutorialStep !== 'boss-detail-close'
+                  ? { limit: tutorialLimit, activate: tapTutorialCell, strokeEnd: finishTutorialStroke } : undefined} />
             </div>
           </div>
+          {tutorialStep && tutorialStep !== 'boss-detail' && tutorialStep !== 'boss-detail-close' && !isResolvingBattle &&
+            <TutorialCoach step={tutorialStep} confirm={setTutorialStep}
+              attack={tutorialStep === 'release' && ready ? () => handleExecuteAttack(playerPath) : undefined} />}
           {isResolvingBattle ? (
               <div className="round-feed ritual-feed" role="status">
                 <strong>第 {battleTimelineStep} 步{battleTimelineStep > playerPath.length ? ' · 滯留' : ''}</strong>
@@ -636,22 +909,28 @@ export default function App() {
                 <h2 id="outcome-title" ref={outcomeEntry} tabIndex={-1}>{gameState === 'WON' ? '戰鬥勝利' : '隊伍戰敗'}</h2>
                 <div className="outcome-status">
                   <span>Boss 生命 {currentBoss.currentHp} / {currentBoss.maxHp}</span>
-                  <span>存活 {heroes.filter(hero => hero.currentHp > 0).length} / 4</span>
+                  <span>存活 {heroes.filter(hero => hero.currentHp > 0).length} / {heroes.length}</span>
                 </div>
+                {tutorialStep && gameState === 'WON' && <p>日輪和三冠沿著你畫的線打倒紅眼。石壇亮了，通往幽林的路也露了出來。</p>}
+                {firstVictory && victoryLines[levelIndex] && <p className="outcome-story-line">{victoryLines[levelIndex]}</p>}
                 {gameState === 'WON' && levelIndex === LAST_OPEN_STAGE && <p>已完成目前開放關卡</p>}
                 {gameState === 'WON' && unlockedStage !== null && <p>已解鎖第 {unlockedStage} 關</p>}
                 <button type="button" className="primary-action outcome-command" onClick={() => {
-                  if (canAdvance) openStage(levelIndex + 1);
+                  if (tutorialStep) {
+                    if (gameState === 'WON') finishPrologue();
+                    else startTutorial();
+                  } else if (chapterStory !== null) setStoryDeparture(chapterStory);
+                  else if (canAdvance) openStage(levelIndex + 1);
                   else if (gameState === 'WON') showMap(levelIndex);
                   else handleRestartBattleSameLevel();
                 }}>
                   {gameState === 'WON' ? <Swords aria-hidden="true" size={20} /> : <RotateCcw aria-hidden="true" size={20} />}
-                  {canAdvance ? `前往第 ${levelIndex + 1} 關` : gameState === 'WON' ? '返回地圖' : '重試本關'}
+                  {tutorialStep ? gameState === 'WON' ? (tutorialReplay ? '返回地圖' : '進入第 1 關') : '重試教學' : chapterStory !== null ? '查看後續' : canAdvance ? `前往第 ${levelIndex + 1} 關` : gameState === 'WON' ? '返回地圖' : '重試本關'}
                 </button>
                 <div className="outcome-links">
-                  {gameState === 'LOST' || canAdvance
+                  {!tutorialStep && chapterStory === null && (gameState === 'LOST' || canAdvance
                     ? <button type="button" onClick={() => showMap(canAdvance ? mapProgressStage : levelIndex)}>返回地圖</button>
-                    : <button type="button" onClick={handleRestartBattleSameLevel}>再挑戰</button>}
+                    : <button type="button" onClick={handleRestartBattleSameLevel}>再挑戰</button>)}
                   <button type="button" onClick={() => showDetail('report')}><ScrollText aria-hidden="true" size={16} />回合戰報</button>
                 </div>
               </div>
@@ -660,8 +939,10 @@ export default function App() {
         </section>
       )}
 
-      <dialog ref={dialog} className={'detail-sheet' + (inspectedHero ? ' detail-hero' : detail === 'boss' ? ' detail-boss' : detail === 'report' ? ' detail-report' : ritualDetail ? ' detail-ritual detail-' + detail : '')} aria-labelledby="sheet-title"
-        onCancel={event => { event.preventDefault(); setDetail(null); }}
+      {storyDeparture !== null && <div className="story-departure-veil" aria-hidden="true" />}
+      {storyArrival > 0 && <div key={storyArrival} className="story-arrival-veil" aria-hidden="true" />}
+      <dialog ref={dialog} className={'detail-sheet' + (inspectedHero ? ' detail-hero' : (detail === 'boss' || detail === 'stage') ? ' detail-boss' : detail === 'report' ? ' detail-report' : ritualDetail ? ' detail-ritual detail-' + detail : '')} aria-labelledby="sheet-title" data-boss-guide={bossGuide ?? undefined}
+        onCancel={event => { event.preventDefault(); if (bossGuide !== 'boss-detail') setDetail(null); }}
         onPointerDown={event => {
           if (!event.isPrimary || event.button !== 0) return;
           const target = event.target as HTMLElement;
@@ -676,7 +957,7 @@ export default function App() {
           const dx = event.clientX - press.x, dy = event.clientY - press.y;
           const swiped = press.source === 'handle' && dy >= 56 && dy > Math.abs(dx) * 1.7;
           const backdropTap = press.source === 'backdrop' && event.target === event.currentTarget && Math.hypot(dx, dy) < 12;
-          if (swiped || backdropTap) setDetail(null);
+          if (!bossGuide && (swiped || backdropTap)) setDetail(null);
         }}
         onPointerCancel={event => {
           if (sheetPointer.current?.id === event.pointerId) sheetPointer.current = null;
@@ -685,7 +966,9 @@ export default function App() {
           <header className="sheet-handle">
             {detailParent !== null && <button type="button" onClick={() => showDetail(detailParent)}>返回</button>}
             <h2 id="sheet-title" tabIndex={-1} ref={sheetTitle}>{title}{detail === 'boss' && <span className="dossier-subtitle">{currentBoss.name.split(' • ')[1]?.split(/ [A-Z]/)[0]}</span>}</h2>
-            <button type="button" onClick={() => setDetail(null)}>關閉</button>
+            {bossGuide === 'boss-detail-close' && <span className="boss-guide-close-note">點「關閉」回棋盤</span>}
+            <button type="button" className={bossGuide === 'boss-detail-close' ? 'boss-guide-close tutorial-confirm' : undefined}
+              disabled={bossGuide === 'boss-detail'} onClick={() => setDetail(null)}>關閉</button>
           </header>
           <div className="sheet-body sheet-enter" key={detail}>
             {inspectedHero && (
@@ -698,15 +981,37 @@ export default function App() {
                   <meter aria-label="英雄生命值" min={0} max={inspectedHero.maxHp} value={inspectedHero.currentHp} />
                   <span>{inspectedHero.currentHp} / {inspectedHero.maxHp} HP</span>
                 </div>
-                <p>{inspectedHero.desc}</p>
+                {heroIntroductions[inspectedHero.id] && <p><strong>{heroIntroductions[inspectedHero.id].role}</strong>　{heroIntroductions[inspectedHero.id].usage}</p>}
                 <div className="hero-skill-rail" aria-label="技能門檻">
-                  {inspectedHero.skills?.map(skill => (
+                  {inspectedHero.skills?.map((skill, index) => (
                     <details key={skill.name}>
-                      <summary><span className="skill-threshold">{skill.minCells}<small>格起</small></span><strong className="skill-label"><SkillIcon kind={getSkillIcon(inspectedHero, skill)} scope={skill.scope} />{skill.name}</strong></summary>
-                      <p>{skill.desc}</p>
+                      <summary><span className="skill-threshold">{skill.minCells}<small>格起</small></span><strong className="skill-label"><SkillIcon kind={getSkillIcon(inspectedHero, skill)} scope={skill.scope} />{heroIntroductions[inspectedHero.id]?.effects[index] ?? skill.name}</strong></summary>
+                      <p><strong>{skill.name}</strong><br />{skill.desc}</p>
                     </details>
                   ))}
                 </div>
+              </section>
+            )}
+            {detail === 'stage' && stageBoss && (
+              <section className="enemy-dossier">
+                <h3>第 {levelIndex} 關 · {stageBoss.name.split(' • ')[0]}</h3>
+                <p>{stageSummary}</p>
+                {stageBoss.directionalWeakness && <p>從棋盤標示的弱點方向畫入 Boss，傷害增加 {(WEAK_ENTRY_BONUS - 1) * 100}%。</p>}
+                {stageBoss.halfHealthPatterns && <p>生命降至一半後，從下一回合起會改用終關招式。</p>}
+                <h3>可能出現的反擊</h3>
+                <ul className="sheet-list">
+                  {stageMoves.map(move => (
+                    <li key={`${move.name}/${move.damage}/${move.scope}`}>
+                      <strong className="skill-label"><SkillIcon kind={move.kind} side="boss" scope={move.scope} />{move.name}</strong>
+                      <p>{describeEnemyDamage(move, false)}</p>
+                      {move.description && <p>{move.description}</p>}
+                    </li>
+                  ))}
+                </ul>
+                {stageMoves.some(move => move.nextRoundEffect === 'seal') &&
+                  <p>攻略提示：帶有封格效果的反擊結算後，下回合被封的空格不能穿過。起筆前先確認繞行路線。</p>}
+                {stageMoves.some(move => move.nextRoundEffect === 'freeze') &&
+                  <p>鎮封持續到下一回合結束。被鎮封的英雄可穿過，但無法起筆或出招。</p>}
               </section>
             )}
             {detail === 'boss' && (
@@ -718,20 +1023,36 @@ export default function App() {
                     <span>{currentBoss.currentHp} / {currentBoss.maxHp} HP</span>
                   </div>
                 </div>
+                <div className="boss-round-guide">
                 <h3>本回合反擊</h3>
+                {puzzle?.weakEntry && <p>{describeWeakEntry(puzzle.weakEntry)}</p>}
+                {currentBoss.halfHealthPatterns && <p>生命降至一半後，從下一回合起會改用終關招式。</p>}
+                {!tutorialStep && currentBoss.artId === 'forest' && (
+                  <p>依反擊預告安排線長。路線太短會讓後續反擊增傷；可在酸雨前上盾，或在酸雨後安排治療。</p>
+                )}
+                {currentBoss.artId === 'gear' && (
+                  <p>看到雷光破滅線時，讓線長至少達到它的結算步數，單體傷害就維持 60。若線更短，傷害會升到 90。護盾要在雷射前一步或更早結算，也可以提前擊倒 Boss。</p>
+                )}
                 <ul className="sheet-list">
                   {currentBoss.currentRoundMoves.map(move => (
-                    <li key={move.resolveStep}><strong>第 {move.resolveStep} 步 · {move.name}</strong></li>
+                    <li key={move.resolveStep}><strong>第 {move.resolveStep} 步 · {move.name}</strong>
+                      {move.nextRoundEffect && <p>{move.description}</p>}
+                    </li>
                   ))}
                 </ul>
+                {bossGuide && <div className="boss-guide-explanation">
+                  <p>看這裡的步數。石壇震擊會在你筆畫的第 3 步結算。</p>
+                  <button type="button" className="prologue-command tutorial-confirm" onClick={() => setTutorialStep('boss-detail-close')}>我知道了</button>
+                </div>}
+                </div>
                 <details className="enemy-skill-book">
                   <summary><BookOpen aria-hidden="true" size={18} />技能說明</summary>
                   <ul className="sheet-list">
                     {currentBoss.movesPool.map(move => (
-                      <li key={move.name}>
+                      <li key={`${move.name}/${move.damage}`}>
                         <strong className="skill-label"><SkillIcon kind={move.kind} side="boss" scope={move.scope} />{move.name}</strong>
                         <p>{describeEnemyDamage(move, false)}</p>
-                        <p>{move.description}</p>
+                        {move.description && <p>{move.description}</p>}
                       </li>
                     ))}
                   </ul>
@@ -774,6 +1095,7 @@ export default function App() {
           </div>
         </div>
       </dialog>
+      </>}
     </main>
   );
 }

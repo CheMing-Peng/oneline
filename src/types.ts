@@ -15,6 +15,8 @@ export interface GridCell {
   c: number;
   isEnd: boolean;
   isObstacle: boolean;
+  sealed?: boolean;
+  frozen?: boolean;
   heroId?: number; // 0, 1, 2, or 3 if this cell represents a Hero's starting vertex direction block
   
   // Rule 2: Restrictions on entry directions for the end node
@@ -68,13 +70,16 @@ export interface EnemyMoveTemplate {
   icon: string; // Emoji representing this exact boss move
   kind: SkillIconKind;
   scope: SkillScope;
+  nextRoundEffect?: 'seal' | 'freeze';
 }
 
 export interface EnemyMoveInstance extends EnemyMoveTemplate {
   resolveStep: number;
 }
 
-export type BossArtId = 'forest' | 'gear' | 'eclipse';
+export type BossArtId = 'forest' | 'gear' | 'eclipse' | '04-stone-guardian' | '05-mist-monk' |
+  '06-eclipse-colossus' | '07-root-matriarch' | '08-bronze-general' | '09-ash-mask-master' |
+  '10-temple-seal-keeper' | '11-sky-pupil';
 
 export interface EnemyBoss {
   artId: BossArtId;
@@ -85,6 +90,9 @@ export interface EnemyBoss {
   avatar: string; // Emoji
   movesPool: EnemyMoveTemplate[];
   currentRoundMoves: EnemyMoveInstance[];
+  patterns?: EnemyMoveInstance[][];
+  halfHealthPatterns?: EnemyMoveInstance[][];
+  directionalWeakness?: boolean;
 }
 
 export interface GamePuzzle {
@@ -95,6 +103,7 @@ export interface GamePuzzle {
   walkableCount: number; // Total number of non-obstacle cells
   heroPoints: { [heroId: number]: Position }; // Position of each hero on the board
   endPoint: Position; // Position of the End node
+  weakEntry?: Direction;
 }
 
 export interface GameRecord {

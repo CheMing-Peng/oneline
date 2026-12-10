@@ -4,6 +4,7 @@
  */
 
 import { Hero, EnemyBoss, EnemyMoveInstance, EnemyMoveTemplate, BossArtId } from '../types';
+import { getCampaignBoss } from './campaignBosses';
 
 export const HEROES_TEMPLATES: Hero[] = [
   {
@@ -63,7 +64,7 @@ export const HEROES_TEMPLATES: Hero[] = [
     skills: [
       { name: "裂角單突刺", minCells: 1, icon: "physical", scope: 'single', desc: "【基礎律】定額 20 點傷害，30% 機率強效爆擊成 1.5 倍威力 (>=5格時 100% 触发)" },
       { name: "雙儀瞬身穿心殺", minCells: 4, icon: "physical", scope: 'single', desc: "【進階律】定額 30 點傷害，45% 機率強效爆擊成 1.8 倍威力 (>=5格時 100% 触发)" },
-      { name: "死神折角天誅瞬裂", minCells: 6, icon: "physical", scope: 'single', desc: "【極限律】基礎 40 點傷害 (每多一格 +20%)，並有 60% 機率直接暴擊翻倍 (2.0x 傷害)" }
+      { name: "死神折角天誅瞬裂", minCells: 6, icon: "physical", scope: 'single', desc: "【極限律】基礎 40 點傷害，六格以上每多一格增傷 20%，必定暴擊，傷害為 2 倍。" }
     ]
   },
   {
@@ -99,12 +100,14 @@ export const HEROES_TEMPLATES: Hero[] = [
 ];
 
 export function getEnemyBossTemplates(level: number): EnemyBoss {
+  const campaignBoss = getCampaignBoss(level);
+  if (campaignBoss) return campaignBoss;
   const bosses: { name: string; avatar: string; movesPool: EnemyMoveTemplate[] }[] = [
     {
       name: "幽林影魅 • 百目之主 Depth Gunk Silhouette",
       avatar: "👁️‍🗨️",
       movesPool: [
-        { name: "暗域凝蝕 Shadow Burn", duration: 4, kind: 'magic', scope: 'single', damage: 18, description: "影身重踏冥土，流瀉大範圍灼燒酸能", icon: "🔥" },
+        { name: "暗域凝蝕 Shadow Burn", duration: 4, kind: 'magic', scope: 'single', damage: 18, description: "以酸能灼蝕一名隨機存活英雄。", icon: "🔥" },
         { name: "深虛極腐酸雨 Burst Melt", duration: 6, kind: 'magic', scope: 'all', damage: 28, description: "朝上噴射高度重酸，形成毀滅酸雨腐蝕全隊", icon: "🌧️" }
       ]
     },
@@ -112,8 +115,8 @@ export function getEnemyBossTemplates(level: number): EnemyBoss {
       name: "禁忌巨偶 • 齒輪黑影 Ancient Gear Silhouette",
       avatar: "⚙️",
       movesPool: [
-        { name: "重鋼影槌 Crushing Fist", duration: 4, kind: 'physical', scope: 'single', damage: 25, description: "重磅鋼骨影臂狂烈砸擊最前線圖騰", icon: "🔨" },
-        { name: "高溫黑霧蒸汽 Overload Steam", duration: 6, kind: 'magic', scope: 'all', damage: 40, description: "噴灑溢散高達千度高溫熱霧，全場沸騰融化", icon: "💨" },
+        { name: "重鋼影槌 Crushing Fist", duration: 4, kind: 'physical', scope: 'single', damage: 25, description: "以鋼臂重擊一名隨機存活英雄。", icon: "🔨" },
+        { name: "高溫黑霧蒸汽 Overload Steam", duration: 6, kind: 'magic', scope: 'all', damage: 40, description: "蒸汽傷害由存活英雄分攤。四人存活時每人受 10 點傷害，若在滯留時命中則為每人 15 點。", icon: "💨" },
         { name: "雷光破滅線 Disintegrate Beam", duration: 10, kind: 'magic', scope: 'single', damage: 60, description: "長時聚能核心，向前方呈線性橫穿發射死光雷射", icon: "⚡" }
       ]
     },
@@ -155,6 +158,9 @@ export function getEnemyBossTemplates(level: number): EnemyBoss {
 }
 
 export function generateEnemyRoundMoves(boss: EnemyBoss): EnemyMoveInstance[] {
+  const patterns = boss.halfHealthPatterns && boss.currentHp * 2 <= boss.maxHp
+    ? boss.halfHealthPatterns : boss.patterns;
+  if (patterns?.length) return patterns[Math.floor(Math.random() * patterns.length)];
   const instanceList: EnemyMoveInstance[] = [];
   let currentSum = 0;
   const maxCapacity = 16;

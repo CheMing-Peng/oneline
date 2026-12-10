@@ -40,7 +40,7 @@ export function parsePathSteps(
     
     // 如果這格有活著的英雄
     const currentHeroDetails = cell && cell.heroId !== undefined ? heroes.find(h => h.id === cell.heroId) : undefined;
-    const isLivingHeroCell = currentHeroDetails !== undefined && currentHeroDetails.currentHp > 0;
+    const isLivingHeroCell = !cell?.frozen && currentHeroDetails !== undefined && currentHeroDetails.currentHp > 0;
     
     if (isLivingHeroCell && cell.heroId !== undefined) {
       currentHeroId = cell.heroId;

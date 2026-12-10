@@ -65,7 +65,9 @@ export function RitualMenu({ hasReport, open }: { hasReport: boolean; open: (des
 const lessons = [
   { title: '起筆', path: 'M50 50 H150 V150 H250', text: '從存活英雄格起筆。沿上下左右的相鄰格移動，拖回上一格即可撤銷一步。' },
   { title: '限制', path: 'M50 150 H150 V50 H250', text: '障礙格不可進入。通道格只能從指定方向進出，Boss 格的箭頭會標示入口。' },
-  { title: '收筆', path: 'M50 150 H150 V150 H250 V50', text: '連到 Boss 後仍可回拖撤步，鬆手時路徑末格是 Boss 就會出招。短點英雄或 Boss 格可以查看詳情。' },
+  { title: '收筆', path: 'M50 150 H150 V150 H250 V50', text: '連到 Boss 後仍可回拖，鬆手才會出招。短點 Boss 查看反擊步數。若線長短於反擊步數，該招會造成 1.5 倍傷害。同一步先結算 Boss，護盾要更早出手。' },
+  { title: '封印', path: 'M50 50 H150 V150 H250', text: '封格在下一回合擋住一個空格。半透明的鎮封英雄留在原格，不能起筆或出招，但可穿過，這格算給前一名英雄。' },
+  { title: '弱點', path: 'M50 50 H250', text: 'Boss 格邊上的紅箭頭標出弱點入口。從那一側畫入，整回合對 Boss 的傷害增加 25%。從其他側畫入仍會正常出招。' },
 ];
 
 export function RuleScroll() {
@@ -81,7 +83,7 @@ export function RuleScroll() {
             <path className="lesson-pipe" d="M100 150H150V50H200" />
           </>}
           <path className="lesson-trace" d={selected.path} pathLength="1" />
-          {lesson === 2 && <><path className="lesson-eye" d="M218 50Q250 21 282 50Q250 79 218 50Z" /><ellipse cx="250" cy="50" rx="5" ry="13" fill="#321b13" /></>}
+          {(lesson === 2 || lesson === 4) && <><path className="lesson-eye" d="M218 50Q250 21 282 50Q250 79 218 50Z" /><ellipse cx="250" cy="50" rx="5" ry="13" fill="#321b13" /></>}
           <circle cx="50" cy={lesson === 0 ? 50 : 150} r="11" className="lesson-start" />
         </svg>
       </div>

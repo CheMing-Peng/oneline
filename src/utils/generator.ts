@@ -277,11 +277,23 @@ export function generatePuzzle(difficulty: Difficulty, selectedHeroIds: number[]
   };
 }
 
-export function planNextRound(from: GamePuzzle, livingIds: number[]) {
+export function planNextRound(from: GamePuzzle, livingIds: number[], frozenId?: number) {
   const origins = livingIds.filter(id => from.heroPoints[id]);
   let best: { puzzle: GamePuzzle; routes: Record<number, Position[]>; moved: number } | undefined;
   for (let attempt = 0; attempt < 64; attempt++) {
     const puzzle = generatePuzzle(from.difficulty, livingIds);
+    if (frozenId !== undefined) {
+      const fixed = from.heroPoints[frozenId];
+      const generated = puzzle.heroPoints[frozenId];
+      if (!fixed || !generated || positionKey(puzzle.endPoint) === positionKey(fixed)) continue;
+      const fixedTile = puzzle.grid[fixed.r][fixed.c];
+      const originalTile = puzzle.grid[generated.r][generated.c];
+      const displaced = fixedTile.heroId;
+      originalTile.heroId = displaced;
+      fixedTile.heroId = frozenId;
+      puzzle.heroPoints[frozenId] = fixed;
+      if (displaced !== undefined && displaced !== frozenId) puzzle.heroPoints[displaced] = generated;
+    }
     const moved = origins.filter(id =>
       positionKey(from.heroPoints[id]) !== positionKey(puzzle.heroPoints[id]),
     ).length;
@@ -324,9 +336,13 @@ export function planNextRound(from: GamePuzzle, livingIds: number[]) {
 
   // Keep the solvable layout if none of the candidate rounds has disjoint routes.
   const heroPoints = Object.fromEntries(origins.map(id => [id, from.heroPoints[id]]));
-  const grid = from.grid.map(row => row.map(cell =>
-    cell.heroId !== undefined && !livingIds.includes(cell.heroId) ? { ...cell, heroId: undefined } : cell,
-  ));
+  const grid = from.grid.map(row => row.map(cell => ({
+    ...cell,
+    heroId: cell.heroId !== undefined && !livingIds.includes(cell.heroId) ? undefined : cell.heroId,
+    isObstacle: cell.isObstacle && !cell.sealed,
+    sealed: undefined,
+    frozen: undefined,
+  })));
   return { puzzle: { ...from, heroPoints, grid }, routes: Object.fromEntries(origins.map(id => [id, [heroPoints[id]]])) };
 }
 
@@ -440,7 +456,7 @@ export function parsePlayerPathSegments(playerPath: Position[], grid: GridCell[]
     if (!cell) continue;
 
     const foundHero = heroes?.find(h => h.id === cell.heroId);
-    const hasLiveHero = cell.heroId !== undefined && (!heroes || (foundHero && foundHero.currentHp > 0));
+    const hasLiveHero = !cell.frozen && cell.heroId !== undefined && (!heroes || (foundHero && foundHero.currentHp > 0));
 
     if (hasLiveHero && cell.heroId !== undefined) {
       if (currentSegment) {
